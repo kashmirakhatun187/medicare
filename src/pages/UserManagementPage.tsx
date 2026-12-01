@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { apiGet, apiPost, apiPut } from '@/lib/api';
 import { useAuth, type UserRole } from '@/lib/auth';
 import { ROLE_LABELS, ROLE_COLORS } from '@/lib/roles';
 import { PageHeader, LoadingSpinner, StatusBadge, EmptyState, Avatar } from '@/components/ui';
@@ -30,18 +30,18 @@ export function UserManagementPage() {
   }, []);
 
   async function load() {
-    const { data } = await supabase.from('user_profiles').select('*').order('created_at', { ascending: false });
-    setUsers((data as UserAccount[]) || []);
+    const data = await apiGet<UserAccount[]>('/auth/users');
+    setUsers(data || []);
     setLoading(false);
   }
 
   async function updateStatus(id: string, status: string) {
-    await supabase.from('user_profiles').update({ status }).eq('id', id);
+    await apiPut(`/auth/users/${id}`, { status });
     load();
   }
 
   async function updateRole(id: string, role: UserRole) {
-    await supabase.from('user_profiles').update({ role }).eq('id', id);
+    await apiPut(`/auth/users/${id}`, { role });
     load();
   }
 
@@ -182,45 +182,15 @@ function CreateStaffForm({ onClose, onCreated }: { onClose: () => void; onCreate
     setError(null);
     setLoading(true);
 
-    // Use the Supabase admin API to create the user (via service role key in .env)
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-
     try {
-      const res = await fetch(`${supabaseUrl}/auth/v1/admin/users`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': serviceRoleKey,
-          'Authorization': `Bearer ${serviceRoleKey}`,
-        },
-        body: JSON.stringify({
-          email,
-          password,
-          email_confirm: true,
-          user_metadata: { full_name: fullName },
-        }),
-      });
-
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.msg || errData.message || 'Failed to create user');
-      }
-
-      const userData = await res.json();
-
-      // Insert profile
-      const { error: profileError } = await supabase.from('user_profiles').insert({
-        id: userData.id,
+      await apiPost('/auth/users', {
         email,
-        full_name: fullName,
+        password,
+        fullName,
         role,
         department,
         phone: phone || null,
-        status: 'Active',
       });
-
-      if (profileError) throw new Error(profileError.message);
-
       setLoading(false);
       onClose();
       onCreated();

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { pool } from '../db.js';
 import { authRequired, adminRequired, signToken, findProfileByEmail } from '../middleware/auth.js';
 
@@ -47,18 +48,14 @@ router.post('/register', async (req, res) => {
     if (existing) return res.status(409).json({ error: 'An account with this email already exists' });
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const [result] = await pool.query(
-      `INSERT INTO user_profiles (email, password_hash, full_name, role, phone, status)
-       VALUES (?, ?, ?, 'patient', ?, 'Active')`,
-      [email, passwordHash, fullName, phone]
+    const id = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO user_profiles (id, email, password_hash, full_name, role, phone, status)
+       VALUES (?, ?, ?, ?, 'patient', ?, 'Active')`,
+      [id, email, passwordHash, fullName, phone]
     );
 
-    const [rows] = await pool.query(
-      `SELECT id, email, full_name, role, department, phone, status
-       FROM user_profiles WHERE id = ?`,
-      [result.insertId]
-    );
-    const user = rows[0];
+    const user = { id, email, full_name: fullName, role: 'patient', department: null, phone, status: 'Active' };
     res.status(201).json({ token: signToken(user), user });
   } catch (err) {
     console.error('register error:', err);

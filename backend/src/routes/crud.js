@@ -8,6 +8,15 @@ export function crudRouter(table, { orderBy = 'created_at DESC', idColumn = 'id'
   const router = Router();
   router.use(authRequired);
 
+  async function nextNumber(column, prefix) {
+    const [rows] = await pool.query(
+      `SELECT MAX(CAST(REPLACE(\`${column}\`, ?, '') AS UNSIGNED)) AS maxNum FROM \`${table}\` WHERE \`${column}\` LIKE ?`,
+      [`${prefix}-`, `${prefix}-%`]
+    );
+    const next = (rows[0]?.maxNum || 0) + 1;
+    return `${prefix}-${String(next).padStart(6, '0')}`;
+  }
+
   router.get('/', async (req, res) => {
     try {
       const filters = Object.entries(req.query).filter(([, v]) => v !== undefined && v !== '');
@@ -41,6 +50,26 @@ export function crudRouter(table, { orderBy = 'created_at DESC', idColumn = 'id'
     try {
       const entries = Object.entries(req.body).filter(([, v]) => v !== undefined);
       if (!entries.length) return res.status(400).json({ error: 'Empty payload' });
+
+      // Auto-generate patient identifiers server-side
+      if (table === 'patients') {
+        const body = Object.fromEntries(entries);
+        if (!body.patient_id) {
+          body.patient_id = await nextNumber('patient_id', 'PT');
+        }
+        if (!body.mrn) {
+          body.mrn = 'MRN' + String(Date.now()).slice(-6);
+        }
+        if (body.patient_type === 'OPD' && !body.opd_number) {
+          body.opd_number = await nextNumber('opd_number', 'OPD');
+        }
+        if (body.patient_type === 'IPD' && !body.ipd_number) {
+          body.ipd_number = await nextNumber('ipd_number', 'IPD');
+        }
+        entries.length = 0;
+        entries.push(...Object.entries(body).filter(([, v]) => v !== undefined));
+      }
+
       const cols = entries.map(([k]) => `\`${k}\``).join(', ');
       const marks = entries.map(() => '?').join(', ');
       const [result] = await pool.query(

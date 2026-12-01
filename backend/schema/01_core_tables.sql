@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS patients (
   ipd_number VARCHAR(20) NULL,
   current_bed_id CHAR(36) NULL,
   current_ward_name VARCHAR(255),
-  patient_id_number VARCHAR(20) NULL,
+  patient_id VARCHAR(20) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_patients_status (status),
   INDEX idx_patients_mrn (mrn),

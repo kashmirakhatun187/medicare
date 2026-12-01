@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { supabase } from '@/lib/supabase';
+import { apiGet, apiPost, setToken, getToken } from '@/lib/api';
 
 export type UserRole = 'admin' | 'doctor' | 'nurse' | 'receptionist' | 'pharmacist' | 'lab_tech' | 'accountant' | 'patient';
 
@@ -35,110 +35,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let mounted = true;
 
     async function restoreSession() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!mounted) return;
-
-      if (session) {
-        await loadProfile(session.user.id);
-      } else {
+      if (!getToken()) {
         setLoading(false);
+        return;
+      }
+      try {
+        const profile = await apiGet<UserProfile>('/auth/me');
+        if (!mounted) return;
+        if (!isActive(profile)) {
+          setToken(null);
+          setUser(null);
+        } else {
+          setUser(profile);
+        }
+      } catch {
+        setToken(null);
+      } finally {
+        if (mounted) setLoading(false);
       }
     }
 
     void restoreSession();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!mounted) return;
-
-      if (event === 'SIGNED_OUT') {
-        setUser(null);
-        setLoading(false);
-        return;
-      }
-
-      if (event === 'SIGNED_IN' && session) {
-        void loadProfile(session.user.id);
-      }
-    });
-
-    return () => {
-      mounted = false;
-      subscription.unsubscribe();
-    };
+    return () => { mounted = false; };
   }, []);
 
-  async function loadProfile(userId: string): Promise<string | null> {
-    const { data, error } = await supabase
-      .from('user_profiles')
-      .select('id, email, full_name, role, department, phone, status')
-      .eq('id', userId)
-      .maybeSingle();
-
-    if (error) {
-      setUser(null);
-      setLoading(false);
-      return 'Unable to load your profile. Please try again.';
-    }
-
-    if (!data) {
-      setUser(null);
-      setLoading(false);
-      return 'Your account profile has not been provisioned yet. Please contact an administrator.';
-    }
-
-    const profile = data as UserProfile;
-    if (!isActive(profile)) {
-      setUser(null);
-      setLoading(false);
-      return 'Your account is inactive. Please contact an administrator.';
-    }
-
-    setUser(profile);
-    setLoading(false);
-    return null;
-  }
-
   async function signIn(email: string, password: string) {
-    const normalizedEmail = email.trim().toLowerCase();
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: normalizedEmail,
-      password,
-    });
-
-    if (error) return { error: error.message };
-    if (!data.user) return { error: 'Unable to sign in. Please try again.' };
-
-    const profileError = await loadProfile(data.user.id);
-    if (profileError) {
-      await supabase.auth.signOut();
-      return { error: profileError };
+    try {
+      const normalizedEmail = email.trim().toLowerCase();
+      const res = await apiPost<{ token: string; user: UserProfile }>('/auth/login', {
+        email: normalizedEmail,
+        password,
+      });
+      setToken(res.token);
+      if (!isActive(res.user)) {
+        setToken(null);
+        return { error: 'Your account is inactive. Please contact an administrator.' };
+      }
+      setUser(res.user);
+      return { error: null };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Unable to sign in. Please try again.' };
     }
-
-    return { error: null };
   }
 
   async function signUp(email: string, password: string, fullName: string, _role: UserRole, phone?: string) {
-    const normalizedEmail = email.trim().toLowerCase();
-    const { error } = await supabase.auth.signUp({
-      email: normalizedEmail,
-      password,
-      options: {
-        data: {
-          full_name: fullName.trim(),
-          phone: phone?.trim() || null,
-        },
-      },
-    });
-
-    if (error) return { error: error.message };
-
-    // A database trigger creates the patient profile. This also works when
-    // Supabase requires email confirmation and no client session exists yet.
-    return { error: null };
+    try {
+      const normalizedEmail = email.trim().toLowerCase();
+      const res = await apiPost<{ token: string; user: UserProfile }>('/auth/register', {
+        email: normalizedEmail,
+        password,
+        fullName: fullName.trim(),
+        phone: phone?.trim() || null,
+      });
+      setToken(res.token);
+      setUser(res.user);
+      return { error: null };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Unable to create account. Please try again.' };
+    }
   }
 
   async function signOut() {
-    await supabase.auth.signOut();
+    setToken(null);
     setUser(null);
   }
 
